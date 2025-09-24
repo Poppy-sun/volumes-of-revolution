@@ -1,0 +1,231 @@
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Volumes of Revolution — Interactive</title>
+  <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; margin: 18px; }
+    .controls { margin-bottom: 12px; }
+    label { margin-right: 12px; }
+    input[type=text], input[type=number] { min-width: 160px; }
+    #plot { width: 100%; height: 76vh; }
+    .small { font-size: 0.9em; color: #444; }
+  </style>
+</head>
+<body>
+  <h1>Volumes of Revolution（Disk & Washer）</h1>
+
+  <div class="controls">
+    <label><input type="radio" name="mode" value="disk" checked> Disk (solid)</label>
+    <label><input type="radio" name="mode" value="washer"> Washer (hollow)</label><br><br>
+
+    <label>f(x) (outer): <input id="fInput" type="text" value="sqrt(x)"></label>
+    <label id="gLabel" style="display:none;">g(x) (inner): <input id="gInput" type="text" value="x"></label><br><br>
+
+    <label>x-range: <input id="xmin" type="number" value="0" step="0.1"> to <input id="xmax" type="number" value="4" step="0.1"></label><br><br>
+
+    <label>Cross-section x0: 
+      <input id="x0Slider" type="range" min="0" max="4" step="0.01" value="2">
+      <span id="x0Val">2.00</span>
+    </label><br><br>
+
+    <button id="updateBtn">Update Graph</button>
+    <button id="animateBtn">Animate Rotation</button>
+    <span class="small">（函数表达式支持数学风格：例如 `x^2`, `sin(x)`, `sqrt(x)`, `log(x+1)`）</span>
+  </div>
+
+  <div id="plot"></div>
+
+<script>
+// ---- Parser helper: support math-style functions and ^ ----
+function prepareExpr(expr) {
+  // basic cleanup
+  expr = expr.trim();
+  // replace ^ with ** for exponentiation (modern browsers support **)
+  expr = expr.replace(/\\^/g, "**");
+  return expr;
+}
+
+function makeFunction(expr) {
+  try {
+    let js = prepareExpr(expr);
+    return new Function("x", "with(Math){ return (" + js + "); }");
+  } catch (e) {
+    throw new Error("Unable to parse function: " + expr + "\\n" + e.message);
+  }
+}
+
+// ---- Surface / cross-section generation ----
+function linspace(a,b,n) {
+  let arr = [];
+  for (let i=0;i<n;i++) arr.push(a + (b-a) * i/(n-1));
+  return arr;
+}
+
+function generateSurfaces(fExpr, gExpr, mode, xmin, xmax, steps=80, ntheta=72, angleMax=2*Math.PI) {
+  let f = makeFunction(fExpr);
+  let g = gExpr ? makeFunction(gExpr) : (x)=>0;
+
+  let xVals = linspace(xmin, xmax, steps);
+  let thetaVals = linspace(0, angleMax, ntheta);
+
+  // Outer surface mesh
+  let Xo = [], Yo = [], Zo = [];
+  for (let i=0;i<thetaVals.length;i++) {
+    let rowX=[], rowY=[], rowZ=[];
+    for (let j=0;j<xVals.length;j++) {
+      let x = xVals[j];
+      let r = Number(f(x));
+      if (!isFinite(r)) r = 0;
+      rowX.push(x); rowY.push(r * Math.cos(thetaVals[i])); rowZ.push(r * Math.sin(thetaVals[i]));
+    }
+    Xo.push(rowX); Yo.push(rowY); Zo.push(rowZ);
+  }
+  let outer = {type:'surface', x:Xo, y:Yo, z:Zo, colorscale:'Viridis', opacity:0.8, showscale:false, name:'outer'};
+
+  if (mode === 'disk') {
+    return [outer];
+  } else {
+    // For washer: also generate inner surface
+    let Xi = [], Yi = [], Zi = [];
+    for (let i=0;i<thetaVals.length;i++) {
+      let rowX=[], rowY=[], rowZ=[];
+      for (let j=0;j<xVals.length;j++) {
+        let x = xVals[j];
+        let r = Number(g(x));
+        if (!isFinite(r)) r = 0;
+        rowX.push(x); rowY.push(r * Math.cos(thetaVals[i])); rowZ.push(r * Math.sin(thetaVals[i]));
+      }
+      Xi.push(rowX); Yi.push(rowY); Zi.push(rowZ);
+    }
+    let inner = {type:'surface', x:Xi, y:Yi, z:Zi, colorscale:'Portland', opacity:0.8, showscale:false, name:'inner'};
+    return [outer, inner];
+  }
+}
+
+function generateCrossSectionSurface(fExpr, gExpr, mode, x0, radialSteps=20, ntheta=120) {
+  let f = makeFunction(fExpr);
+  let g = gExpr ? makeFunction(gExpr) : (x)=>0;
+  let rOut = Number(f(x0));
+  if (!isFinite(rOut)) rOut = 0;
+  let rIn = mode==='washer' ? Number(g(x0)) : 0;
+  if (!isFinite(rIn)) rIn = 0;
+  if (rIn < 0) rIn = 0;
+  if (rIn > rOut) { let t=rIn; rIn=rOut; rOut=t; }
+
+  let radial = linspace(rIn, rOut, radialSteps);
+  let theta = linspace(0, 2*Math.PI, ntheta);
+
+  let X = [], Y = [], Z = [];
+  for (let i=0;i<radial.length;i++) {
+    let rowX=[], rowY=[], rowZ=[];
+    for (let j=0;j<theta.length;j++) {
+      rowX.push(x0); rowY.push(radial[i]*Math.cos(theta[j])); rowZ.push(radial[i]*Math.sin(theta[j]));
+    }
+    X.push(rowX); Y.push(rowY); Z.push(rowZ);
+  }
+  let surf = {type:'surface', x:X, y:Y, z:Z, colorscale:[[0,'rgba(255,0,0,0.6)'],[1,'rgba(255,0,0,0.6)']], showscale:false, name:'cross-section', hoverinfo:'skip'};
+  return surf;
+}
+
+// ---- Plot update logic (use Plotly.react to keep camera) ----
+let initialLayout = {
+  scene: { xaxis:{title:'x'}, yaxis:{title:'y'}, zaxis:{title:'z'}, aspectmode:'auto' },
+  title: 'Volumes of Revolution',
+  showlegend: false,
+  margin: {t:50}
+};
+
+let plotted = false;
+
+function updatePlot(angleMax=2*Math.PI) {
+  try {
+    let mode = document.querySelector('input[name="mode"]:checked').value;
+    let fExpr = document.getElementById('fInput').value;
+    let gExpr = (mode==='washer') ? document.getElementById('gInput').value : null;
+    let xmin = parseFloat(document.getElementById('xmin').value);
+    let xmax = parseFloat(document.getElementById('xmax').value);
+    let x0 = parseFloat(document.getElementById('x0Slider').value);
+
+    let surfaces = generateSurfaces(fExpr, gExpr, mode, xmin, xmax, 88, 96, angleMax);
+    let cross = generateCrossSectionSurface(fExpr, gExpr, mode, x0, 16, 120);
+
+    let data = surfaces.slice();
+    data.push(cross);
+
+    let camera = null;
+    if (plotted) {
+      let gd = document.getElementById('plot');
+      if (gd.layout && gd.layout.scene && gd.layout.scene.camera) camera = gd.layout.scene.camera;
+    }
+
+    Plotly.react('plot', data, initialLayout).then(()=>{
+      if (camera) Plotly.relayout('plot', {'scene.camera': camera});
+    });
+
+    plotted = true;
+  } catch (err) {
+    alert("绘图失败： " + err.message);
+    console.error(err);
+  }
+}
+
+// ---- Animation ----
+let animRunning = false;
+function animateRotation() {
+  if (animRunning) return;
+  animRunning = true;
+  let steps = 40;
+  let i = 0;
+  let fps = 30;
+  let interval = Math.max(20, Math.floor(1000/fps));
+
+  function frame() {
+    let angle = 2*Math.PI * (i/steps);
+    updatePlot(angle);
+    i++;
+    if (i <= steps) {
+      setTimeout(frame, interval);
+    } else {
+      animRunning = false;
+      updatePlot(2*Math.PI);
+    }
+  }
+  frame();
+}
+
+// ---- UI wiring ----
+document.getElementById('updateBtn').addEventListener('click', ()=>updatePlot());
+document.getElementById('animateBtn').addEventListener('click', ()=>animateRotation());
+document.getElementById('x0Slider').addEventListener('input', ()=>{
+  document.getElementById('x0Val').textContent = Number(document.getElementById('x0Slider').value).toFixed(2);
+  try {
+    let mode = document.querySelector('input[name="mode"]:checked').value;
+    let fExpr = document.getElementById('fInput').value;
+    let gExpr = (mode==='washer') ? document.getElementById('gInput').value : null;
+    let x0 = parseFloat(document.getElementById('x0Slider').value);
+    let cross = generateCrossSectionSurface(fExpr, gExpr, mode, x0, 12, 100);
+    let gd = document.getElementById('plot');
+    if (gd.data && gd.data.length>0) {
+      let data = gd.data.slice();
+      data[data.length-1] = cross;
+      let camera = (gd.layout && gd.layout.scene && gd.layout.scene.camera) ? gd.layout.scene.camera : null;
+      Plotly.react('plot', data, gd.layout).then(()=>{ if (camera) Plotly.relayout('plot', {'scene.camera': camera}); });
+    } else {
+      updatePlot();
+    }
+  } catch (err) { console.warn(err); }
+});
+
+document.getElementsByName('mode').forEach(r=> r.addEventListener('change', ()=>{
+  document.getElementById('gLabel').style.display = (document.querySelector('input[name="mode"]:checked').value==='washer') ? 'inline' : 'none';
+  updatePlot();
+}));
+
+// initialize
+updatePlot();
+</script>
+</body>
+</html>
